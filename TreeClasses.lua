@@ -14,6 +14,7 @@ local TreeClasses = {
     ["GreenSwampy"] = true,
     ["GoldSwampy"]  = true,
     ["Walnut"]      = true,
+    ["Palm"]        = true,
     ["Koa"]         = true,
     ["CaveCrawler"] = true,
     ["LoneCave"]    = true,
