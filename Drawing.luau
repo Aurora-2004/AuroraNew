@@ -13,15 +13,38 @@ local Images  = 0;
 local GetId   = getthreadidentity or (syn and syn.get_thread_identity);
 local SetId   = setthreadidentity or (syn and syn.set_thread_identity);
 
--- gethui/CoreGui GUIs need identity 7+; callers may run at a lower one (HyperShot runs at 2)
+-- Our GUI instances are created by the executor's thread, so threads without its capabilities
+-- (game callbacks; HyperShot runs at identity 2) get "lacking capability Plugin" touching them.
+-- 1) try the call as-is  2) retry at identity 8  3) if that fails too (Delta: RenderStepped
+-- callbacks lack the capability whatever identity they report), queue it for a worker thread
+-- spawned at load time, which keeps the loading thread's capabilities.
+local NeedsElevation = false;
+local Deferred       = false;
+local Queue          = {};
+local Dirty          = {};
+
+local function IsCapabilityError(Message)
+  Message = tostring(Message);
+  return Message:find("capabilit") ~= nil or Message:find("cannot access") ~= nil or Message:find("permission") ~= nil;
+end;
+
 local function Elevated(Fn, ...)
+  if Deferred then table.insert(Queue, table.pack(Fn, ...)); return; end;
+  if not NeedsElevation then
+    local Result = table.pack(pcall(Fn, ...));
+    if Result[1] then return table.unpack(Result, 2, Result.n); end;
+    if not IsCapabilityError(Result[2]) then error(Result[2], 0); end;
+  end;
   local Old = GetId and SetId and GetId();
-  if not Old or Old >= 7 then return Fn(...); end;
-  SetId(8);
-  local Result = table.pack(pcall(Fn, ...));
-  SetId(Old);
-  if not Result[1] then error(Result[2], 0); end;
-  return table.unpack(Result, 2, Result.n);
+  if Old then
+    SetId(8);
+    local Result = table.pack(pcall(Fn, ...));
+    SetId(Old);
+    if Result[1] then NeedsElevation = true; return table.unpack(Result, 2, Result.n); end;
+    if not IsCapabilityError(Result[2]) then error(Result[2], 0); end;
+  end;
+  Deferred = true;
+  table.insert(Queue, table.pack(Fn, ...));
 end;
 
 local Defaults = {
@@ -190,7 +213,8 @@ local Render = {
 function Util:Remove(Object)
   local S = Objects[Object];
   if not S then return; end;
-  Objects[Object] = nil;
+  Objects[Object], Dirty[S] = nil, nil;
+  if not S.Main then return; end;
   for _, Part in { S.Main; table.unpack(S.Lines or {}); } do Part:Destroy(); end;
   for _, Part in S.Wedges or {} do Part:Destroy(); end;
 end;
@@ -212,6 +236,7 @@ local Meta = {
     if S.Props[Key] == nil or Key == "TextBounds" then error(string.format("%s is not a writable member of Drawing %s", tostring(Key), S.Class), 2); end;
     if S.Props[Key] == Value then return; end;
     S.Props[Key] = Value;
+    if Deferred then Dirty[S] = true; return; end;
     Elevated(Render[S.Class], S, S.Props, math.floor(S.Props.ZIndex));
   end;
 
@@ -224,20 +249,44 @@ local function New(Class)
   Props.Visible, Props.Color, Props.Transparency, Props.ZIndex = false, Color3.new(1, 1, 1), 1, 1;
   local S      = { Class = Class; Props = Props; };
   local Object = setmetatable({}, Meta);
-  Build[Class](S);
   Objects[Object] = S;
-  Render[Class](S, Props, 1);
+  -- Instances may be built later by the worker (deferred mode); the object is usable right away
+  Elevated(function()
+    if Objects[Object] ~= S then return; end;
+    Build[Class](S);
+    Render[Class](S, S.Props, math.floor(S.Props.ZIndex));
+  end);
   return Object;
 end;
 
-function Drawing.new(Class) return Elevated(New, Class); end;
+function Drawing.new(Class) return New(Class); end;
 function Drawing.clear() Elevated(function() for Object in Objects do Util:Remove(Object); end; end); end;
 function Drawing.isrenderobj(Object) return Objects[Object] ~= nil; end;
 function Drawing.getrenderproperty(Object, Key) return Object[Key]; end;
 function Drawing.setrenderproperty(Object, Key, Value) Object[Key] = Value; end;
 Drawing.cleardrawcache = Drawing.clear;
-function Drawing.Unload() Drawing.clear(); Elevated(function() Screen:Destroy(); end); end;
+local Alive = true;
+function Drawing.Unload() Drawing.clear(); Elevated(function() Screen:Destroy(); end); Alive = false; end;
 
 Elevated(Util.Mount, Util);
+
+-- Spawned from the loading (executor) thread so it inherits that thread's capabilities
+task.spawn(function()
+  local RunService = game:GetService("RunService");
+  while Alive or #Queue > 0 do
+    RunService.RenderStepped:Wait();
+    if not Deferred then continue; end;
+    local Jobs = Queue;
+    Queue = {};
+    for _, Job in Jobs do
+      local Ok, Error = pcall(Job[1], table.unpack(Job, 2, Job.n));
+      if not Ok then warn("[Drawing] " .. tostring(Error)); end;
+    end;
+    for S in Dirty do
+      Dirty[S] = nil;
+      if S.Main then pcall(Render[S.Class], S, S.Props, math.floor(S.Props.ZIndex)); end;
+    end;
+  end;
+end);
 
 return Drawing;
