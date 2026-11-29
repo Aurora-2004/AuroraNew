@@ -222,6 +222,7 @@ function Drawing.isrenderobj(Object) return Objects[Object] ~= nil; end;
 function Drawing.getrenderproperty(Object, Key) return Object[Key]; end;
 function Drawing.setrenderproperty(Object, Key, Value) Object[Key] = Value; end;
 Drawing.cleardrawcache = Drawing.clear;
+function Drawing.Unload() Drawing.clear(); Screen:Destroy(); end;
 
 Util:Mount();
 
