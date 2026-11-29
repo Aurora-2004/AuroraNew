@@ -10,6 +10,19 @@ local Fonts   = { [0] = Enum.Font.Gotham; [1] = Enum.Font.SourceSans; [2] = Enum
 local Cut     = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0); NumberSequenceKeypoint.new(0.5, 0); NumberSequenceKeypoint.new(0.501, 1); NumberSequenceKeypoint.new(1, 1); });
 local Center  = Vector2.new(0.5, 0.5);
 local Images  = 0;
+local GetId   = getthreadidentity or (syn and syn.get_thread_identity);
+local SetId   = setthreadidentity or (syn and syn.set_thread_identity);
+
+-- gethui/CoreGui GUIs need identity 7+; callers may run at a lower one (HyperShot runs at 2)
+local function Elevated(Fn, ...)
+  local Old = GetId and SetId and GetId();
+  if not Old or Old >= 7 then return Fn(...); end;
+  SetId(8);
+  local Result = table.pack(pcall(Fn, ...));
+  SetId(Old);
+  if not Result[1] then error(Result[2], 0); end;
+  return table.unpack(Result, 2, Result.n);
+end;
 
 local Defaults = {
   Line     = { From = Vector2.zero; To = Vector2.zero; Thickness = 1; };
@@ -184,7 +197,7 @@ end;
 
 local Meta = {
   __index = function(self, Key)
-    if Key == "Remove" or Key == "Destroy" then return function(Object) Util:Remove(Object); end; end;
+    if Key == "Remove" or Key == "Destroy" then return function(Object) Elevated(Util.Remove, Util, Object); end; end;
     local S = Objects[self];
     if Key == "__OBJECT_EXISTS" then return S ~= nil; end;
     if not S then return nil; end;
@@ -199,13 +212,13 @@ local Meta = {
     if S.Props[Key] == nil or Key == "TextBounds" then error(string.format("%s is not a writable member of Drawing %s", tostring(Key), S.Class), 2); end;
     if S.Props[Key] == Value then return; end;
     S.Props[Key] = Value;
-    Render[S.Class](S, S.Props, math.floor(S.Props.ZIndex));
+    Elevated(Render[S.Class], S, S.Props, math.floor(S.Props.ZIndex));
   end;
 
   __tostring = function(self) local S = Objects[self]; return "Drawing " .. (S and S.Class or "(removed)"); end;
 };
 
-function Drawing.new(Class)
+local function New(Class)
   assert(Defaults[Class], string.format("invalid Drawing type '%s'", tostring(Class)));
   local Props = table.clone(Defaults[Class]);
   Props.Visible, Props.Color, Props.Transparency, Props.ZIndex = false, Color3.new(1, 1, 1), 1, 1;
@@ -217,13 +230,14 @@ function Drawing.new(Class)
   return Object;
 end;
 
-function Drawing.clear() for Object in Objects do Util:Remove(Object); end; end;
+function Drawing.new(Class) return Elevated(New, Class); end;
+function Drawing.clear() Elevated(function() for Object in Objects do Util:Remove(Object); end; end); end;
 function Drawing.isrenderobj(Object) return Objects[Object] ~= nil; end;
 function Drawing.getrenderproperty(Object, Key) return Object[Key]; end;
 function Drawing.setrenderproperty(Object, Key, Value) Object[Key] = Value; end;
 Drawing.cleardrawcache = Drawing.clear;
-function Drawing.Unload() Drawing.clear(); Screen:Destroy(); end;
+function Drawing.Unload() Drawing.clear(); Elevated(function() Screen:Destroy(); end); end;
 
-Util:Mount();
+Elevated(Util.Mount, Util);
 
 return Drawing;
