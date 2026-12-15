@@ -61,19 +61,23 @@ function Placement:Run(Model, Property, GetTarget, BindControls)
   end;
 
   local Grid = self.GridSize;
-  local Rot = CFrame.new();
+  local Rot = Model:GetPivot().Rotation;
   local Pos = Vector3.zero;
-  local Locked, Chosen, Aborted = false, nil, false;
+  local Chosen, Aborted = nil, false;
+
+  self.Locked = false;
+  self.Place  = function() Chosen = Model:GetPivot(); end;
+  self.Cancel = function() Aborted = true; end;
 
   local Unbind = BindControls({
-    Place  = function() Chosen = Model:GetPivot(); end,
-    Lock   = function() Locked = not Locked; print(Locked and "Preview locked" or "Preview unlocked"); end,
+    Place  = self.Place,
+    Lock   = function() self.Locked = not self.Locked; print(self.Locked and "Preview locked" or "Preview unlocked"); end,
     Rotate = function() Rot = Rot * CFrame.Angles(0, math.rad(self.RotationStep), 0); end,
-    Cancel = function() Aborted = true; end,
+    Cancel = self.Cancel,
   });
 
   local Step = RunService.RenderStepped:Connect(function()
-    if not Locked then
+    if not self.Locked then
       local Target = GetTarget();
       local Y = FloorY or Target.Y;
       if PropCF then
@@ -93,6 +97,7 @@ function Placement:Run(Model, Property, GetTarget, BindControls)
   repeat task.wait() until Chosen or Aborted;
   Step:Disconnect();
   Unbind();
+  self.Locked = false;
 
   if Aborted then
     print("Placement cancelled");
@@ -101,14 +106,15 @@ function Placement:Run(Model, Property, GetTarget, BindControls)
   return Chosen;
 end;
 
---// PC: follow the mouse, click to place.
+--// PC: follow the mouse, E to place.
 
 function Placement:PC(Model, Property)
-  print("Click to place | L to lock/unlock | R to rotate | B to cancel");
+  print("E to place | L to lock/unlock | R to rotate | B to cancel");
   return self:Run(Model, Property, function()
     return Mouse.Hit.Position;
   end, function(Controls)
     local Keys = {
+      [Enum.KeyCode.E] = Controls.Place,
       [Enum.KeyCode.L] = Controls.Lock,
       [Enum.KeyCode.R] = Controls.Rotate,
       [Enum.KeyCode.B] = Controls.Cancel,
@@ -116,8 +122,6 @@ function Placement:PC(Model, Property)
     local Conn = UserInputService.InputBegan:Connect(function(Input, GameProcessed)
       if GameProcessed then
         return;
-      elseif Input.UserInputType == Enum.UserInputType.MouseButton1 then
-        Controls.Place();
       elseif Keys[Input.KeyCode] then
         Keys[Input.KeyCode]();
       end;
@@ -224,13 +228,18 @@ return Placement;
     Placement.GridSize      number  Snap size on X/Z.                 (1)
     Placement.RotationStep  number  Degrees per rotate press.         (45)
 
+  State (while placing)
+    Placement.Locked        boolean True while the preview is locked.
+    Placement.Place()               Places the preview where it is, same as pressing E.
+    Placement.Cancel()              Cancels the placement, same as pressing B.
+
   Placement:Choose(Model, Property)                -> CFrame | nil
     Main entry. Picks PC or Mobile based on the device and runs it.
     Property may be nil, in which case the preview is not clamped.
 
   Placement:PC(Model, Property)                    -> CFrame | nil
     Preview follows the mouse.
-      Left click  place        L  lock / unlock position
+      E           place        L  lock / unlock position
       R           rotate       B  cancel
 
   Placement:Mobile(Model, Property)                -> CFrame | nil
