@@ -15,9 +15,7 @@ local Player               = Players.LocalPlayer;
 local Placement = {};
 
 Placement.GridSize      = 1;
-Placement.GridSizes     = { 0, 0.1, 0.5, 1, 2, 4 };
 Placement.RotationStep  = 45;
-Placement.RotationSteps = { 90, 45, 15, 5, 1 };
 Placement.Snap          = true;
 Placement.SnapDistance  = 1.25;
 Placement.SnapTypes     = { "Structure", "Furniture", "Blueprint", "Vehicle Spot" };
@@ -33,8 +31,6 @@ Placement.Keys = {
   Tilt    = Enum.KeyCode.T,
   Raise   = Enum.KeyCode.PageUp,
   Lower   = Enum.KeyCode.PageDown,
-  Step    = Enum.KeyCode.F,
-  Grid    = Enum.KeyCode.G,
   Snap    = Enum.KeyCode.X,
   Reset   = Enum.KeyCode.Z,
   Forward = Enum.KeyCode.Up,
@@ -301,7 +297,7 @@ function Placement:Resolve(State, Hit)
       local Candidates = { Flush, -Flush, Beside, -Beside };
       local Closest    = self.SnapDistance;
 
-      if Axis == "Y" then Closest = Raised and self.NudgeStep * 0.9 or math.max(Closest, math.min(Other.Half.Y, Half.Y)) end;
+      if Axis == "Y" then Closest = Raised and math.min(self.NudgeStep * 0.9, self.SnapDistance) or math.max(Closest, math.min(Other.Half.Y, Half.Y)) end;
       if Other.Item == Aimed and Axis ~= "Y" then table.insert(Candidates, 0) end;
 
       for _, Candidate in next, Candidates do
@@ -356,12 +352,12 @@ function Placement:Resolve(State, Hit)
   end;
   for _, Other in next, Guides do Join(Other) end;
 
-  if State.Grid > 0.01 then
+  if self.GridSize > 0.01 then
     local Guide  = Box or (Boxes[1] and not IsSameRotation(Frame, State.Base) and Boxes[1].Box);
     local Anchor = Guide and Frame:VectorToObjectSpace(Guide.World) - Guide.Half or State.Anchor;
 
     for _, Axis in next, Axes do
-      if not Fixed[Axis] and Axis ~= Rest then Center[Axis] = Anchor[Axis] + math.round((Center[Axis] - Half[Axis] - Anchor[Axis]) / State.Grid) * State.Grid + Half[Axis] end;
+      if not Fixed[Axis] and Axis ~= Rest then Center[Axis] = Anchor[Axis] + math.round((Center[Axis] - Half[Axis] - Anchor[Axis]) / self.GridSize) * self.GridSize + Half[Axis] end;
     end;
   end;
 
@@ -438,10 +434,8 @@ function Placement:Run(State, Action, Alternate)
     State.Loose  = false;
   elseif Action == "Rotate" or Action == "Tilt" then
     self:Turn(State, Action, Alternate);
-  elseif Action == "Step" then
-    self.RotationStep = self.RotationSteps[(table.find(self.RotationSteps, self.RotationStep) or 0) % #self.RotationSteps + 1];
-  elseif Action == "Grid" then
-    State.Grid = self.GridSizes[(table.find(self.GridSizes, State.Grid) or 0) % #self.GridSizes + 1];
+  elseif Action == "More" then
+    State.More = not State.More;
   elseif Action == "Snap" then
     self.Snap = not self.Snap;
   elseif Action == "Reset" then
@@ -547,61 +541,41 @@ function Placement:CreatePanel(Parent, Size, Anchor, Position)
   return Panel;
 end;
 
+-- A row of equal buttons, centred just above where the Build Mode toolbar sits.
+function Placement:CreateRow(State, Gui, Actions, Labels, Row)
+  local Panel   = self:CreatePanel(Gui, UDim2.fromOffset(268, 48), Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -76));
+  local Width   = (256 - (#Actions - 1) * 4) / #Actions;
+  local Buttons = {};
+
+  for Index, Action in next, Actions do
+    local Button = self:CreateButton(State, Panel, Action, Labels[Action] or Action, UDim2.fromOffset(Width, 36), Index);
+    Button.Position = UDim2.fromOffset(6 + (Index - 1) * (Width + 4), 6);
+    Buttons[Action] = Button;
+  end;
+
+  return { Panel = Panel, Scale = Instance.new("UIScale", Panel), Row = Row }, Buttons;
+end;
+
 function Placement:BuildInterface(State)
   local Mobile  = self:IsMobile();
   local Theme   = self.Theme;
   local Gui     = Instance.new("ScreenGui");
-  local Scale   = Instance.new("UIScale");
   local Buttons = {};
-  local Actions = Mobile and { "Place", "Cancel", "Lock", "Rotate", "Tilt", "Step", "Raise", "Lower", "Snap", "Grid", "Reset" }
-    or { "Place", "Lock", "Rotate", "Tilt", "Step", "Raise", "Lower", "Snap", "Grid", "Reset", "Cancel" };
-
-  local Cell    = Mobile and Vector2.new(62, 40) or Vector2.new(66, 38);
-  local Columns = Mobile and 3 or #Actions;
-  local Rows    = math.ceil(#Actions / Columns);
-  local Width   = Columns * (Cell.X + 6) + 10;
-  local Height  = Rows * (Cell.Y + 6) + 28;
+  local Width   = 0;
+  local Main, Extra, Arrows, Aim, Scale, Status;
 
   Gui.Name           = "AuroraPlacement";
   Gui.ResetOnSpawn   = false;
-  Gui.DisplayOrder   = 60;
+  Gui.DisplayOrder   = Mobile and 49 or 60;
   Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling;
 
-  local Panel = self:CreatePanel(Gui, UDim2.fromOffset(Width, Height), Vector2.new(Mobile and 1 or 0.5, 0), Mobile and UDim2.new(1, -8, 0, 8) or UDim2.new(0.5, 0, 0, 8));
-  Scale.Parent = Panel;
-
-  for Index, Action in next, Actions do
-    local Button = self:CreateButton(State, Panel, Action, Action, UDim2.fromOffset(Cell.X, Cell.Y), Index);
-    Button.Position = UDim2.fromOffset(8 + (Index - 1) % Columns * (Cell.X + 6), 8 + (Index - 1) // Columns * (Cell.Y + 6));
-    Buttons[Action] = Button;
-  end;
-
-  -- The last button fills whatever is left of its row.
-  local Spare = Rows * Columns - #Actions;
-  Buttons[Actions[#Actions]].Size = UDim2.fromOffset(Cell.X + Spare * (Cell.X + 6), Cell.Y);
-
-  local Status = Instance.new("TextLabel");
-  Status.BackgroundTransparency = 1;
-  Status.AnchorPoint            = Vector2.new(0, 1);
-  Status.Position               = UDim2.new(0, 8, 1, -4);
-  Status.Size                   = UDim2.new(1, -16, 0, 16);
-  Status.Font                   = Enum.Font.GothamMedium;
-  Status.TextSize               = 11;
-  Status.TextColor3             = Theme.Muted;
-  Status.TextTruncate           = Enum.TextTruncate.AtEnd;
-  Status.Parent                 = Panel;
-
-  local Hint = Mobile and "" or string.format("\n<font size=\"10\" transparency=\"0.35\">%s</font>", self.Keys.Step.Name);
-  local Arrows, Aim, ArrowScale;
-
   if Mobile then
-    Arrows     = self:CreatePanel(Gui, UDim2.fromOffset(142, 98), Vector2.new(1, 0), UDim2.new(1, -16 - Width, 0, 8));
-    ArrowScale = Instance.new("UIScale", Arrows);
+    local ExtraButtons;
 
-    for Action, Info in next, { Forward = { "▲", 1, 0 }, Left = { "◀", 0, 1 }, Back = { "▼", 1, 1 }, Right = { "▶", 2, 1 } } do
-      local Button = self:CreateButton(State, Arrows, Action, Info[1], UDim2.fromOffset(38, 38), 0);
-      Button.Position = UDim2.fromOffset(8 + Info[2] * 44, 8 + Info[3] * 44);
-    end;
+    Main, Buttons       = self:CreateRow(State, Gui, { "Place", "Rotate", "Lock", "More", "Cancel" }, {}, 0);
+    Extra, ExtraButtons = self:CreateRow(State, Gui, { "Tilt", "Raise", "Lower", "Snap", "Reset" }, {}, 1);
+    Arrows              = self:CreateRow(State, Gui, { "Left", "Forward", "Back", "Right" }, { Left = "◀", Forward = "▲", Back = "▼", Right = "▶" }, 1);
+    Buttons.Snap        = ExtraButtons.Snap;
 
     Aim = Instance.new("Frame");
     Aim.AnchorPoint      = Vector2.new(0.5, 0.5);
@@ -611,10 +585,29 @@ function Placement:BuildInterface(State)
     Instance.new("UICorner", Aim).CornerRadius = UDim.new(1, 0);
     Instance.new("UIStroke", Aim).Color        = Theme.OnAccent;
   else
-    for Action, Button in next, Buttons do
-      local Key = self.Keys[Action].Name:gsub("Page", "Pg");
-      Button.Text = string.format("%s\n<font size=\"10\" transparency=\"0.35\">%s</font>", Action, Key);
+    local Actions = { "Place", "Lock", "Rotate", "Tilt", "Raise", "Lower", "Snap", "Reset", "Cancel" };
+    Width = #Actions * 72 + 10;
+
+    local Panel = self:CreatePanel(Gui, UDim2.fromOffset(Width, 72), Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 8));
+    Scale = Instance.new("UIScale", Panel);
+
+    for Index, Action in next, Actions do
+      local Key    = self.Keys[Action].Name:gsub("Page", "Pg");
+      local Button = self:CreateButton(State, Panel, Action, string.format("%s\n<font size=\"10\" transparency=\"0.35\">%s</font>", Action, Key), UDim2.fromOffset(66, 38), Index);
+      Button.Position = UDim2.fromOffset(8 + (Index - 1) * 72, 8);
+      Buttons[Action] = Button;
     end;
+
+    Status = Instance.new("TextLabel");
+    Status.BackgroundTransparency = 1;
+    Status.AnchorPoint            = Vector2.new(0, 1);
+    Status.Position               = UDim2.new(0, 8, 1, -4);
+    Status.Size                   = UDim2.new(1, -16, 0, 16);
+    Status.Font                   = Enum.Font.GothamMedium;
+    Status.TextSize               = 11;
+    Status.TextColor3             = Theme.Muted;
+    Status.TextTruncate           = Enum.TextTruncate.AtEnd;
+    Status.Parent                 = Panel;
 
     Panel.MouseEnter:Connect(function() State.OverPanel = true end);
     Panel.MouseLeave:Connect(function() State.OverPanel = false end);
@@ -632,25 +625,31 @@ function Placement:BuildInterface(State)
     local Screen  = Gui.AbsoluteSize;
     local Name    = LockedTo and (LockedTo:FindFirstChild("ItemName") or LockedTo:FindFirstChild("BlueprintName") or LockedTo:FindFirstChild("Type"));
     local Frozen  = self.Locked or State.Pin ~= nil;
-    local Toggles = { Lock = Frozen, Snap = self.Snap, Grid = State.Grid > 0.01 };
+    local Toggles = { Lock = Frozen, Snap = self.Snap };
 
-    Scale.Scale       = math.clamp(math.min((Screen.X - 16) / Width, Mobile and (Screen.Y - 115) / Height or 1), 0.5, 1);
-    Outline.Adornee   = LockedTo;
-    Buttons.Step.Text = string.format("Turn %d°%s", self.RotationStep, Hint);
-    Status.Text       = string.format("Grid %s  |  Height %+.1f%s", State.Grid > 0.01 and tostring(State.Grid) or "off", State.Aimed and State.Nudge.Y or State.Height, Name and "  |  " .. tostring(Name.Value) or "");
+    if Mobile then Toggles.More = State.More == true end;
+    Outline.Adornee = LockedTo;
 
     for Action, Active in next, Toggles do
       Buttons[Action].BackgroundColor3 = Active and Theme.Accent or Theme.Track;
       Buttons[Action].TextColor3       = Active and Theme.OnAccent or Theme.Text;
     end;
 
-    if Mobile then
-      ArrowScale.Scale = Scale.Scale;
-      Arrows.Position  = UDim2.new(1, -16 - Width * Scale.Scale, 0, 8);
-      Arrows.Visible   = Frozen;
-      Aim.Visible      = not Frozen;
-      Aim.Position     = UDim2.fromOffset(Workspace.CurrentCamera.ViewportSize.X / 2, Workspace.CurrentCamera.ViewportSize.Y / 2 - (Workspace.CurrentCamera.ViewportSize.Y - Screen.Y));
+    if not Mobile then
+      Scale.Scale = math.clamp((Screen.X - 16) / Width, 0.5, 1);
+      Status.Text = string.format("Grid %s  |  Turn %g°  |  Height %+.1f%s", self.GridSize > 0.01 and tostring(self.GridSize) or "off", self.RotationStep, State.Aimed and State.Nudge.Y or State.Height, Name and "  |  " .. tostring(Name.Value) or "");
+      return;
     end;
+
+    for _, Row in next, { Main, Extra, Arrows } do
+      Row.Scale.Scale    = math.clamp(Screen.X * 0.36 / 268, 0.8, 1);
+      Row.Panel.Position = UDim2.new(0.5, 0, 1, -76 - Row.Row * 52 * Row.Scale.Scale);
+    end;
+
+    Extra.Panel.Visible  = State.More == true;
+    Arrows.Panel.Visible = Frozen and not State.More;
+    Aim.Visible          = not Frozen;
+    Aim.Position         = UDim2.fromOffset(Workspace.CurrentCamera.ViewportSize.X / 2, Workspace.CurrentCamera.ViewportSize.Y / 2 - (Workspace.CurrentCamera.ViewportSize.Y - Screen.Y));
   end;
 end;
 
@@ -680,7 +679,6 @@ function Placement:Choose(Model, Property)
     StartRotation = Rotation,
     Nudge         = Vector3.zero,
     Height        = 0,
-    Grid          = self.GridSize > 0.01 and self.GridSize or 0,
     Base          = CFrame.new(),
     Frame         = CFrame.new(),
     Anchor        = Vector3.zero,
@@ -772,7 +770,7 @@ return Placement;
   PC (change them in Placement.Keys)
     E place          B cancel            L lock / unlock
     R rotate         T tilt              Shift + either = reverse
-    F turn amount    G grid size         X lock on        Z reset
+    X lock on        Z reset
     Arrows nudge     PgUp / PgDn height  Shift + either = fine step
     Hold Left Alt to turn locking on off for a moment.
     Height set over the ground is kept and still locks on to items up there.
@@ -781,9 +779,10 @@ return Placement;
   Mobile
     The preview follows the dot in the middle of the screen. Tap somewhere to put
     it there, then use the buttons and arrows to adjust it. Lock lets go again.
+    More swaps the arrows for Tilt, Raise, Lower, Snap and Reset.
 
   Settings
-    GridSize       Starting grid, 0.01 or less is off.               (1)
+    GridSize       Grid in studs, 0.01 or less is off.               (1)
     RotationStep   Degrees per turn.                                 (45)
     Snap           Lock on to placed items.                          (true)
     SnapDistance   How close an edge has to be, in studs.            (1.25)
@@ -792,6 +791,8 @@ return Placement;
     NudgeStep      Studs per nudge / height press.                   (0.5)
     FineStep       Same while holding Shift.                         (0.1)
     Theme          Colours of the controls.
+
+  GridSize, RotationStep and NudgeStep can be changed while placing.
 
   While placing
     Placement.Locked     true while locked with the Lock button.
