@@ -932,7 +932,7 @@ function Library:CreateWindow(config)
       Parent                 = window.Root,
     });
 
-    local layout = List(Enum.FillDirection.Vertical, 10, Enum.VerticalAlignment.Bottom);
+    local layout = List(Enum.FillDirection.Vertical, 10, Enum.VerticalAlignment.Top);
 
     local scroller = Create('ScrollingFrame', {
       AnchorPoint            = Vector2.new(0, 1),
